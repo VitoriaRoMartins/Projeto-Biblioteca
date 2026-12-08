@@ -594,11 +594,13 @@
     return h;
   }
 
+  var lastCloudErr = "";
+
   function pushCloudNow(){
     if(!SUPA_URL || !SUPA_KEY) return Promise.resolve(false);
     cloudStatusText = "☁️ Salvando na nuvem…";
     renderSidebar();
-    return fetch(SUPA_URL + "/rest/v1/estante_vitoria", {
+    return fetch(SUPA_URL + "/rest/v1/estante_vitoria?on_conflict=id", {
       method: "POST",
       headers: cloudHeaders({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
       body: JSON.stringify([{
@@ -608,15 +610,20 @@
       }])
     }).then(function(res){
       if(res.ok){
+        lastCloudErr = "";
         cloudStatusText = "☁️ Sincronizado";
         renderSidebar();
         setTimeout(function(){ if(cloudStatusText === "☁️ Sincronizado"){ cloudStatusText = ""; renderSidebar(); } }, 2500);
         return true;
       }
-      cloudStatusText = "";
-      renderSidebar();
-      return false;
-    }).catch(function(){
+      return res.text().then(function(t){
+        lastCloudErr = "HTTP " + res.status + ": " + t;
+        cloudStatusText = "";
+        renderSidebar();
+        return false;
+      });
+    }).catch(function(err){
+      lastCloudErr = String(err || "Falha de rede");
       cloudStatusText = "";
       renderSidebar();
       return false;
@@ -634,30 +641,45 @@
     return fetch(SUPA_URL + "/rest/v1/estante_vitoria?id=eq." + encodeURIComponent(SUPA_DOC_ID) + "&select=data,updated_at", {
       headers: cloudHeaders()
     }).then(function(res){
-      if(!res.ok) return null;
+      if(!res.ok){
+        return res.text().then(function(t){
+          lastCloudErr = "HTTP " + res.status + ": " + t;
+          return null;
+        });
+      }
       return res.json();
     }).then(function(rows){
-      if(!Array.isArray(rows)) return false;
+      if(!Array.isArray(rows)){
+        cloudStatusText = "";
+        renderSidebar();
+        return false;
+      }
       if(!rows.length){
-        // Primeira vez: sobe os dados atuais para a nuvem
         return pushCloudNow();
       }
       var remoteData = rows[0] && rows[0].data;
+      var remoteStr = JSON.stringify(remoteData || {});
       if(remoteData){
         var before = JSON.stringify(DB);
         DB = mergeCloudStores(DB, remoteData);
-        if(mergeSeed(DB, window.SEED_LEITURAS)){ /* garante seed */ }
+        mergeSeed(DB, window.SEED_LEITURAS);
         var after = JSON.stringify(DB);
         if(before !== after){
           try{ localStorage.setItem(STORAGE_KEY, after); }catch(e){}
           render();
         }
+        // Se após mesclar houver dados locais mais novos que o remoto (ou se clicou manual), sobe a versão mesclada!
+        if(after !== remoteStr || !silent){
+          return pushCloudNow();
+        }
       }
+      lastCloudErr = "";
       cloudStatusText = "☁️ Sincronizado";
       renderSidebar();
       setTimeout(function(){ if(cloudStatusText === "☁️ Sincronizado"){ cloudStatusText = ""; renderSidebar(); } }, 2500);
       return true;
-    }).catch(function(){
+    }).catch(function(err){
+      lastCloudErr = String(err || "Falha de rede");
       cloudStatusText = "";
       renderSidebar();
       return false;
@@ -860,41 +882,7 @@
       if(idx >= missing.length){
         coverSyncRunning = false;
         coverSyncText = updated ? (updated + " capas encontradas ✨") : "Busca concluída";
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
         setTimeout(function(){ coverSyncText = ""; renderSidebar(); }, 4000);
         return;
       }
@@ -1031,41 +1019,7 @@
         closeMobileSidebar();
         if(openBookId){
           openBookId = null;
-          var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
           render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
         } else {
           renderSidebar();
         }
@@ -1098,41 +1052,7 @@
         sideActive = "aba:" + a;
         openBookId = null;
         closeMobileSidebar();
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
         requestAnimationFrame(function(){
           var st = document.getElementById("secEstante");
           if(st) st.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1153,7 +1073,7 @@
       cloudBtn.addEventListener("click", function(){
         closeMobileSidebar();
         syncFromCloud(false).then(function(ok){
-          if(!ok) alert("Não foi possível conectar ao Supabase. Verifique se você rodou o SQL (supabase_setup.sql) no Supabase.");
+          if(!ok) alert("Não foi possível sincronizar com o Supabase.\n" + (lastCloudErr || "Verifique as permissões GRANT da tabela."));
         });
       });
     }
@@ -1209,41 +1129,7 @@
       el.addEventListener("click", function(){
         savedScrollY = window.scrollY || window.pageYOffset || 0;
         openBookId = el.getAttribute("data-openbook");
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
         window.scrollTo(0, 0);
       });
     });
@@ -1262,41 +1148,7 @@
         e.stopPropagation();
         var id = btn.getAttribute("data-dl");
         del("leituras", id);
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
 
@@ -1337,41 +1189,7 @@
         } else {
           patch("leituras", id, "status", v);
         }
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
   }
@@ -1700,41 +1518,7 @@
       var saveMeta = function(){
         var v = Math.max(0, parseInt(metaIn.value, 10) || 0);
         setDoc("cfg", "leitura", { metaAno: v });
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       };
       metaBtn.addEventListener("click", saveMeta);
       metaIn.addEventListener("keydown", function(e){ if(e.key === "Enter") saveMeta(); });
@@ -1764,41 +1548,7 @@
         var created = add("leituras", obj);
         leAba = created.status === "tenho_fisico" ? "fisica" : (created.status === "quero" ? "querol" : (created.status === "pausado" ? "pausados" : (created.status === "lido" ? "lidos" : "atuais")));
         sideActive = "aba:" + leAba;
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
         autoFindCover(created).then(function(ok){ if(ok) render(); });
       };
       addBtn.addEventListener("click", doAdd);
@@ -1812,41 +1562,7 @@
         sideActive = "aba:" + leAba;
         leFmt = "";
         leGen = "";
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
 
@@ -1854,41 +1570,7 @@
     app.querySelectorAll("[data-fmt]").forEach(function(ch){
       ch.addEventListener("click", function(){
         leFmt = ch.getAttribute("data-fmt");
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
 
@@ -1896,41 +1578,7 @@
     app.querySelectorAll("[data-gen]").forEach(function(ch){
       ch.addEventListener("click", function(){
         leGen = ch.getAttribute("data-gen");
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
 
@@ -1967,41 +1615,7 @@
       inp.addEventListener("change", function(){
         if(inp.value){
           patch("leituras", inp.getAttribute("data-lidoem"), "lidoEm", inp.value);
-          var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
           render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
         }
       });
     });
@@ -2012,41 +1626,7 @@
 
     document.getElementById("bBack").addEventListener("click", function(){
       openBookId = null;
-      var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+      render();
       requestAnimationFrame(function(){ window.scrollTo(0, savedScrollY); });
     });
 
@@ -2065,41 +1645,7 @@
         autoFindCover(cur).then(function(ok){
           if(!ok) cur.img = prevImg;
           saveStore();
-          var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
           render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
         });
       }
     });
@@ -2109,41 +1655,7 @@
       btn.addEventListener("click", function(){
         var n = +btn.getAttribute("data-star");
         patch("leituras", id, "nota", n);
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       });
     });
 
@@ -2163,119 +1675,17 @@
 
     document.getElementById("bStatus").addEventListener("change", function(e){
       patch("leituras", id, "status", e.target.value);
-      var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+      render();
     });
 
     document.getElementById("bGenero").addEventListener("change", function(e){
       patch("leituras", id, "genero", e.target.value);
-      var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+      render();
     });
 
     document.getElementById("bFormato").addEventListener("change", function(e){
       patch("leituras", id, "formato", e.target.value);
-      var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+      render();
     });
 
     document.getElementById("bSerie").addEventListener("change", function(e){
@@ -2304,41 +1714,7 @@
     document.getElementById("bDelete").addEventListener("click", function(){
       del("leituras", id);
       openBookId = null;
-      var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+      render();
       requestAnimationFrame(function(){ window.scrollTo(0, savedScrollY); });
     });
   }
@@ -2370,76 +1746,12 @@
         ctx.drawImage(img, 0, 0, w, h);
         var dataUrl = canvas.toDataURL("image/jpeg", 0.82);
         patch("leituras", targetId, "img", dataUrl);
-        var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
-
-  render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
+        render();
       };
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
   });
-
-  var backupPicker = document.getElementById("backupPicker");
-  if(backupPicker){
-    backupPicker.addEventListener("change", function(){
-      var file = backupPicker.files && backupPicker.files[0];
-      if(!file) return;
-      var reader = new FileReader();
-      reader.onload = function(ev){
-        try{
-          var parsed = JSON.parse(ev.target.result);
-          if(!parsed || !Array.isArray(parsed.leituras)) throw new Error("invalid");
-          DB = {
-            leituras: parsed.leituras,
-            cfg: Array.isArray(parsed.cfg) ? parsed.cfg : [],
-            deleted: parsed.deleted && typeof parsed.deleted === "object" ? parsed.deleted : {}
-          };
-          saveStore();
-          render();
-  syncFromCloud(true);
-  document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible") syncFromCloud(true);
-  });
-          alert("Estante restaurada com sucesso! (" + DB.leituras.length + " livros)");
-        }catch(err){
-          alert("Arquivo de backup inválido.");
-        }
-      };
-      reader.readAsText(file);
-    });
-  }
 
   render();
   syncFromCloud(true);
