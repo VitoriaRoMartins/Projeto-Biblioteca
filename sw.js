@@ -1,4 +1,4 @@
-const CACHE_NAME = 'leituras-vitoria-v1';
+const CACHE_NAME = 'leituras-vitoria-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -23,8 +23,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith(self.location.origin)) return;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();
