@@ -1,0 +1,18 @@
+{
+  "name": "Leituras — Estante da Vitória",
+  "short_name": "Leituras",
+  "description": "Minha estante digital: leituras, metas, gráficos e Moonlit Library.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fff8fa",
+  "theme_color": "#fde5ef",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
