@@ -406,7 +406,6 @@
     </main>
   </div>
   <input type="file" id="coverPicker" accept="image/*" class="hide">
-  <input type="file" id="backupPicker" accept=".json,application/json" class="hide">
 
 <script src="livros-seed.js"></script>
 <script>
@@ -588,9 +587,9 @@
   function cloudHeaders(extra){
     var h = {
       "apikey": SUPA_KEY,
-      "Authorization": "Bearer " + SUPA_KEY,
       "Content-Type": "application/json"
     };
+    if(SUPA_KEY.indexOf("eyJ") === 0) h["Authorization"] = "Bearer " + SUPA_KEY;
     if(extra) Object.keys(extra).forEach(function(k){ h[k] = extra[k]; });
     return h;
   }
@@ -1016,10 +1015,8 @@
       h += '<button type="button" class="sb-btn" id="sbSyncCovers"><span>🖼️</span><span>Buscar capas</span><span class="sb-cnt">'+missingCovers+'</span></button>';
     }
 
-    h += '<div class="sb-group">Backup & Nuvem</div>' +
-      '<button type="button" class="sb-btn" id="sbCloudSync"><span>☁️</span><span>Sincronizar agora</span></button>' +
-      '<button type="button" class="sb-btn" id="sbExport"><span>📤</span><span>Exportar backup</span></button>' +
-      '<button type="button" class="sb-btn" id="sbImport"><span>📥</span><span>Importar backup</span></button>';
+    h += '<div class="sb-group">Nuvem</div>' +
+      '<button type="button" class="sb-btn" id="sbCloudSync"><span>☁️</span><span>Sincronizar agora</span></button>';
 
     h += '<div class="sb-spacer"></div>';
     if(coverSyncText || cloudStatusText){
@@ -1158,29 +1155,6 @@
         syncFromCloud(false).then(function(ok){
           if(!ok) alert("Não foi possível conectar ao Supabase. Verifique se você rodou o SQL (supabase_setup.sql) no Supabase.");
         });
-      });
-    }
-
-    var expBtn = document.getElementById("sbExport");
-    if(expBtn){
-      expBtn.addEventListener("click", function(){
-        closeMobileSidebar();
-        var blob = new Blob([JSON.stringify(DB, null, 2)], { type: "application/json" });
-        var a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "estante-vitoria-backup.json";
-        a.click();
-        setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1500);
-      });
-    }
-
-    var impBtn = document.getElementById("sbImport");
-    var bPicker = document.getElementById("backupPicker");
-    if(impBtn && bPicker){
-      impBtn.addEventListener("click", function(){
-        closeMobileSidebar();
-        bPicker.value = "";
-        bPicker.click();
       });
     }
   }
